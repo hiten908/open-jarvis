@@ -32,6 +32,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.openjarvis.llm.UniversalAdapter
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import com.openjarvis.ui.theme.VoidColor
 
 @Composable
@@ -131,6 +133,7 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(24.dp))
                 
                 TestConnectionButton(
+                    selectedProvider = selectedProvider,
                     apiKey = apiKey,
                     baseUrl = baseUrl,
                     model = model,
@@ -575,12 +578,16 @@ fun FloatingLabelTextField(
 
 @Composable
 private fun TestConnectionButton(
+    selectedProvider: String,
     apiKey: String,
     baseUrl: String,
     model: String,
     onSave: (String, String, String, String) -> Unit
 ) {
     var testState by remember { mutableStateOf<TestState>(TestState.Idle) }
+    val context = LocalContext.current
+    val adapter = remember(context) { UniversalAdapter(context) }
+    val scope = rememberCoroutineScope()
     
     val borderColor by animateColorAsState(
         targetValue = when (testState) {
@@ -602,8 +609,24 @@ private fun TestConnectionButton(
     
     OutlinedButton(
         onClick = {
-            onSave("Groq", baseUrl, apiKey, model)
-            testState = TestState.Success(150)
+            if (testState !is TestState.Loading) {
+                if (selectedProvider == "Custom" && baseUrl.isBlank()) {
+                    testState = TestState.Error("Enter Base URL")
+                } else {
+                    adapter.saveSettings(selectedProvider, baseUrl, apiKey, model)
+                    onSave(selectedProvider, baseUrl, apiKey, model)
+                    testState = TestState.Loading
+                    scope.launch {
+                        val result = adapter.testConnection()
+                        testState = result.fold(
+                            onSuccess = { TestState.Success(it) },
+                            onFailure = {
+                                TestState.Error(it.message ?: "Connection failed")
+                            }
+                        )
+                    }
+                }
+            }
         },
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
